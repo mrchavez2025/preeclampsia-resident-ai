@@ -6,6 +6,6 @@
     "node": ">=22"
   },
   "dependencies": {
-    "openai": "7.80.0"
+    "openai": "^5.0.0"
   }
 }

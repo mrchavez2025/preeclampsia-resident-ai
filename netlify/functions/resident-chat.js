@@ -1,5 +1,6 @@
 // Resident-only AI tutor; keep provider credentials and system prompt server-side.
 const { createHash, timingSafeEqual } = require('node:crypto');
+const OpenAI = require('openai');
 
 const MAX_BODY = 24_000;
 const MAX_MESSAGE = 2_000;
@@ -55,9 +56,8 @@ exports.handler = async function(event) {
   try { body = JSON.parse(event.body); } catch { return reply(400, { error: 'INVALID_JSON' }); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return reply(400, { error: 'INVALID_REQUEST' });
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
   const accessCode = process.env.RESIDENT_CHAT_ACCESS_CODE;
-  if (!apiKey || !accessCode || accessCode.length < 12 || accessCode.length > 256) return reply(503, { error: 'NOT_CONFIGURED' });
+  if (!process.env.OPENAI_API_KEY || !process.env.OPENAI_BASE_URL || !accessCode || accessCode.length < 12 || accessCode.length > 256) return reply(503, { error: 'NOT_CONFIGURED' });
   const ip = (headers['x-nf-client-connection-ip'] || 'unknown').slice(0, 128);
   if (limited(ip)) return reply(429, { error: 'RATE_LIMITED' }, { 'Retry-After': '60' });
   if (!sameSecret(body.accessCode, accessCode)) return reply(403, { error: 'ACCESS_REQUIRED' });
@@ -77,31 +77,26 @@ exports.handler = async function(event) {
   }
   if (total > MAX_HISTORY_TEXT) return reply(400, { error: 'INVALID_HISTORY' });
 
-  const model = process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5';
+  const model = process.env.OPENAI_MODEL || 'gpt-6-luna';
   try {
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-api-key': apiKey,
-        'anthropic-version': '2026-10-21'
-      },
-      body: JSON.stringify({ model, max_tokens: 1400, system: SYSTEM_PROMPT, messages: [...turns, { role: 'user', content: message }] }),
-      signal: AbortSignal.timeout(24_000)
+    // The SDK discovers Netlify's injected OpenAI credentials and gateway URL.
+    // No user-managed provider key, retries, or prompt logging.
+    const client = new OpenAI({ timeout: 22_000, maxRetries: 0 });
+    const data = await client.responses.create({
+      model,
+      instructions: SYSTEM_PROMPT,
+      input: [...turns, { role: 'user', content: message }],
+      max_output_tokens: 1200,
+      reasoning: { effort: 'none' },
+      store: false
     });
-    if (!response.ok) {
-      // Never return upstream bodies or log prompts, history, access codes, or API keys.
-      if (response.status === 429) return reply(429, { error: 'PROVIDER_BUSY' });
-      if ([401, 403, 404].includes(response.status)) return reply(503, { error: 'PROVIDER_CONFIGURATION' });
-      return reply(502, { error: 'PROVIDER_UNAVAILABLE' });
-    }
-    const data = await response.json();
-    const answer = Array.isArray(data.content)
-      ? data.content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n').trim()
-      : '';
+    const answer = typeof data.output_text === 'string' ? data.output_text.trim() : '';
     if (!answer) return reply(502, { error: 'EMPTY_REPLY' });
-    return reply(200, { reply: answer, truncated: data.stop_reason === 'max_tokens' });
-  } catch {
+    return reply(200, { reply: answer, truncated: data.status === 'incomplete' });
+  } catch (error) {
+    // Never return upstream bodies or log prompts, history, access codes, or credentials.
+    if (error?.status === 429) return reply(429, { error: 'PROVIDER_BUSY' });
+    if ([400, 401, 403, 404].includes(error?.status)) return reply(503, { error: 'PROVIDER_CONFIGURATION' });
     return reply(502, { error: 'PROVIDER_UNAVAILABLE' });
   }
 };

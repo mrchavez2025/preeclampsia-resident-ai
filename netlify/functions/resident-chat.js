@@ -77,16 +77,12 @@ exports.handler = async function(event) {
   }
   if (total > MAX_HISTORY_TEXT) return reply(400, { error: 'INVALID_HISTORY' });
 
-  // Verify gateway configuration only after validating the resident code.
-  if (!process.env.OPENAI_API_KEY || !process.env.OPENAI_BASE_URL) {
-    console.warn('resident-chat gateway runtime configuration:', JSON.stringify({ providerKeyPresent: !!process.env.OPENAI_API_KEY, providerUrlPresent: !!process.env.OPENAI_BASE_URL, gatewayKeyPresent: !!process.env.NETLIFY_AI_GATEWAY_KEY, gatewayUrlPresent: !!process.env.NETLIFY_AI_GATEWAY_URL }));
-    return reply(503, { error: 'PROVIDER_CONFIGURATION' });
-  }
+  // Use only the dedicated secret; never fall back to gateway-injected credentials.
+  const apiKey = process.env.RESIDENT_OPENAI_API_KEY;
+  if (!apiKey) return reply(503, { error: 'PROVIDER_CONFIGURATION' });
   const model = process.env.OPENAI_MODEL || 'gpt-6-luna';
   try {
-    // The SDK discovers Netlify's injected OpenAI credentials and gateway URL.
-    // No user-managed provider key, retries, or prompt logging.
-    const client = new OpenAI({ timeout: 22_000, maxRetries: 0 });
+    const client = new OpenAI({ apiKey, baseURL: 'https://api.openai.com/v1', timeout: 22_000, maxRetries: 0 });
     const data = await client.responses.create({
       model,
       instructions: SYSTEM_PROMPT,
@@ -102,7 +98,7 @@ exports.handler = async function(event) {
     // Never return upstream bodies or log prompts, history, access codes, or credentials.
     if (error?.status === 429) return reply(429, { error: 'PROVIDER_BUSY' });
     if ([400, 401, 403, 404].includes(error?.status)) {
-      console.warn('resident-chat gateway request rejected; HTTP status:', error.status);
+      console.warn('resident-chat OpenAI request rejected; HTTP status:', error.status);
       return reply(503, { error: 'PROVIDER_CONFIGURATION' });
     }
     return reply(502, { error: 'PROVIDER_UNAVAILABLE' });

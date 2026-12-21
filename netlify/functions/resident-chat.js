@@ -57,7 +57,7 @@ exports.handler = async function(event) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return reply(400, { error: 'INVALID_REQUEST' });
 
   const accessCode = process.env.RESIDENT_CHAT_ACCESS_CODE;
-  if (!process.env.OPENAI_API_KEY || !process.env.OPENAI_BASE_URL || !accessCode || accessCode.length < 12 || accessCode.length > 256) return reply(503, { error: 'NOT_CONFIGURED' });
+  if (!accessCode || accessCode.length < 12 || accessCode.length > 256) return reply(503, { error: 'NOT_CONFIGURED' });
   const ip = (headers['x-nf-client-connection-ip'] || 'unknown').slice(0, 128);
   if (limited(ip)) return reply(429, { error: 'RATE_LIMITED' }, { 'Retry-After': '60' });
   if (!sameSecret(body.accessCode, accessCode)) return reply(403, { error: 'ACCESS_REQUIRED' });
@@ -77,6 +77,10 @@ exports.handler = async function(event) {
   }
   if (total > MAX_HISTORY_TEXT) return reply(400, { error: 'INVALID_HISTORY' });
 
+  // Verify gateway configuration only after validating the resident code.
+  if (!process.env.OPENAI_API_KEY || !process.env.OPENAI_BASE_URL) {
+    return reply(503, { error: 'PROVIDER_CONFIGURATION' });
+  }
   const model = process.env.OPENAI_MODEL || 'gpt-6-luna';
   try {
     // The SDK discovers Netlify's injected OpenAI credentials and gateway URL.

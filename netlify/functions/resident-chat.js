@@ -79,6 +79,7 @@ exports.handler = async function(event) {
 
   // Verify gateway configuration only after validating the resident code.
   if (!process.env.OPENAI_API_KEY || !process.env.OPENAI_BASE_URL) {
+    console.warn('resident-chat gateway runtime configuration:', JSON.stringify({ providerKeyPresent: !!process.env.OPENAI_API_KEY, providerUrlPresent: !!process.env.OPENAI_BASE_URL, gatewayKeyPresent: !!process.env.NETLIFY_AI_GATEWAY_KEY, gatewayUrlPresent: !!process.env.NETLIFY_AI_GATEWAY_URL }));
     return reply(503, { error: 'PROVIDER_CONFIGURATION' });
   }
   const model = process.env.OPENAI_MODEL || 'gpt-6-luna';
@@ -100,7 +101,10 @@ exports.handler = async function(event) {
   } catch (error) {
     // Never return upstream bodies or log prompts, history, access codes, or credentials.
     if (error?.status === 429) return reply(429, { error: 'PROVIDER_BUSY' });
-    if ([400, 401, 403, 404].includes(error?.status)) return reply(503, { error: 'PROVIDER_CONFIGURATION' });
+    if ([400, 401, 403, 404].includes(error?.status)) {
+      console.warn('resident-chat gateway request rejected; HTTP status:', error.status);
+      return reply(503, { error: 'PROVIDER_CONFIGURATION' });
+    }
     return reply(502, { error: 'PROVIDER_UNAVAILABLE' });
   }
 };
